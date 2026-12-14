@@ -29,11 +29,20 @@ jobs:
               txt = txt.replace("@PAGEOFF", ":lo12:common_closure_bridge_handler")
               txt = txt.replace("common_closure_bridge_handler@PAGE", "common_closure_bridge_handler")
               asm.write_text(txt)
+          for cc in Path("/tmp/Dobby").rglob("ProcessRuntime.cc"):
+              txt = cc.read_text()
+              txt = txt.replace("module.load_address = (void *)((addr_t)module.load_address + load_bias);",
+                                "module.load_address = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(module.load_address) + static_cast<uintptr_t>(load_bias));")
+              txt = txt.replace("module.load_address = (void *)((uintptr_t)module.load_address + load_bias);",
+                                "module.load_address = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(module.load_address) + static_cast<uintptr_t>(load_bias));")
+              cc.write_text(txt)
           EOF
           cmake -S /tmp/Dobby -B /tmp/Dobby/build-arm64 \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_C_FLAGS="-Wno-error" \
+            -DCMAKE_CXX_FLAGS="-Wno-error" \
             -DDOBBY_DEBUG=OFF \
             -DDOBBY_GENERATE_SHARED=OFF
           cmake --build /tmp/Dobby/build-arm64 --target dobby_static -j$(nproc)
