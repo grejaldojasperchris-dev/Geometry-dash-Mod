@@ -1,0 +1,31 @@
+name: Build Standalone GD SO
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'jni/**'
+      - '.github/workflows/build-so.yml'
+
+jobs:
+  build-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27d
+
+      - name: Build libgdstandalone.so
+        run: |
+          ndk-build NDK_PROJECT_PATH=jni APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk NDK_LIBS_OUT=out/libs NDK_OUT=out/obj
+
+      - name: Upload built .so
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdstandalone-arm64
+          path: out/libs/arm64-v8a/libgdstandalone.so
+          
