@@ -32,19 +32,18 @@ jobs:
               txt = re.sub(r"\.subsections_via_symbols.*\n?", "", txt)
               txt = re.sub(r"^\s*##.*$", "", txt, flags=re.M)
               txt = re.sub(
-                  r"adrp\s+(\w+)\s*,\s*([^\r\n]+?)\s*[\r\n]+\s*@PAGE\b",
-                  r"adrp \1, \2",
+                  r"adrp\s+(\w+)\s*,\s*cdecl\(common_closure_bridge_handler\)\s*(?:[\r\n]+\s*)?@?PAGE\b"
+                  r"\s*[\r\n]+\s*"
+                  r"add\s+\1\s*,\s*\1\s*,\s*cdecl\(common_closure_bridge_handler\)\s*(?:[\r\n]+\s*)?@?PAGEOFF\b",
+                  r"ldr \1, common_closure_bridge_handler_addr",
                   txt,
               )
               txt = re.sub(
-                  r"add\s+(\w+)\s*,\s*\1\s*,\s*([^\r\n]+?)\s*[\r\n]+\s*@PAGEOFF\b",
-                  r"add \1, \1, :lo12:\2",
+                  r"adrp\s+(\w+)\s*,\s*(cdecl\([^)]+\))\s*[\r\n]+\s*add\s+\1\s*,\s*\1\s*,\s*\2",
+                  r"ldr \1, common_closure_bridge_handler_addr",
                   txt,
               )
-              txt = re.sub(r"\)\s*@PAGEOFF\b", r")", txt)
-              txt = re.sub(r"\)\s*@PAGE\b", r")", txt)
-              txt = re.sub(r"@PAGEOFF\b", "", txt)
-              txt = re.sub(r"@PAGE\b", "", txt)
+              txt = re.sub(r"@PAGEOFF\b|@PAGE\b", "", txt)
               asm.write_text(txt)
 
           for cc in Path("/tmp/Dobby").rglob("ProcessRuntime.cc"):
