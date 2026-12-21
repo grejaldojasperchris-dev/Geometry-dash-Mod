@@ -30,6 +30,7 @@ jobs:
 
           root = Path("/tmp/Dobby")
 
+          # 1. Fix arm64 assembly directives for clang/gas
           for asm in root.rglob("closure_bridge_arm64.asm"):
               txt = asm.read_text()
               txt = re.sub(r"\.subsections_via_symbols.*\n?", "", txt)
@@ -49,6 +50,7 @@ jobs:
               txt = re.sub(r"@PAGEOFF\b|@PAGE\b", "", txt)
               asm.write_text(txt)
 
+          # 2. Fix ProcessRuntime.cc (LINE_MAX and all .start member calls)
           linux_cc = root / "source/Backend/UserMode/PlatformUtil/Linux/ProcessRuntime.cc"
           if linux_cc.exists():
               txt = linux_cc.read_text()
@@ -57,34 +59,25 @@ jobs:
                   "#ifndef LINE_MAX\n#define LINE_MAX _POSIX2_LINE_MAX\n#endif",
                   txt,
               )
-              txt = re.sub(
-                  r"\b([a-zA-Z_]\w*)\.start\b(\s*(?:<|<=|>|>=|==|!=))",
-                  r"\1.start()\2",
-                  txt,
-              )
+              # Call .start() whenever followed by whitespace, operator, or closing paren
+              txt = re.sub(r"\b([a-zA-Z_]\w*)\.start\b(\s*(?:<|<=|>|>=|==|!=|\)))", r"\1.start()\2", txt)
               linux_cc.write_text(txt)
 
-          # Locate RuntimeModule definition across headers and sources
-          patched_struct = False
-          for pattern in ("*.h", "*.hpp", "*.cc", "*.cpp"):
-              for f in root.rglob(pattern):
-                  content = f.read_text(errors="ignore")
-                  m = re.search(r"((?:struct|class)\s+RuntimeModule\b[^{;]*\{.*?\n\};)", content, re.S)
-                  if m:
-                      print(f"Found RuntimeModule in {f}:\n{m.group(1)}")
-                      if "load_address" not in m.group(1):
-                          block = m.group(1)
-                          new_block = re.sub(
-                              r"\n\};$",
-                              "\n  void *load_address = nullptr;\n};",
-                              block,
-                          )
-                          if new_block != block:
-                              f.write_text(content.replace(block, new_block, 1))
-                              patched_struct = True
-                              print(f"Added load_address to RuntimeModule in {f}")
-          if not patched_struct:
-              print("No RuntimeModule struct patched (either already had load_address or wasn't matched).")
+          # 3. Only add load_address to RuntimeModule if its header actually defines it without load_address
+          for hdr in (root / "source").rglob("*.h"):
+              txt = hdr.read_text(errors="ignore")
+              if "struct RuntimeModule" in txt and "load_address" not in txt:
+                  new_txt = re.sub(
+                      r"(struct\s+RuntimeModule\s*\{.*?)(\n\};)",
+                      r"\1\n  void *load_address = nullptr;\2",
+                      txt,
+                      count=1,
+                      flags=re.S,
+                  )
+                  if new_txt != txt:
+                      hdr.write_text(new_txt)
+                      print(f"Patched RuntimeModule in {hdr}")
+                      break
           EOF
           cmake -S /tmp/Dobby -B /tmp/Dobby/build-arm64 \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
