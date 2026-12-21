@@ -28,7 +28,9 @@ jobs:
           import re
           from pathlib import Path
 
-          for asm in Path("/tmp/Dobby").rglob("closure_bridge_arm64.asm"):
+          root = Path("/tmp/Dobby")
+
+          for asm in root.rglob("closure_bridge_arm64.asm"):
               txt = asm.read_text()
               txt = re.sub(r"\.subsections_via_symbols.*\n?", "", txt)
               txt = re.sub(r"^\s*##.*$", "", txt, flags=re.M)
@@ -47,21 +49,7 @@ jobs:
               txt = re.sub(r"@PAGEOFF\b|@PAGE\b", "", txt)
               asm.write_text(txt)
 
-          # Detect the actual field name on RuntimeModule instead of hardcoding load_address
-          field = None
-          for hdr in Path("/tmp/Dobby").rglob("*.h"):
-              htxt = hdr.read_text(errors="ignore")
-              m = re.search(r"(?:struct|class)\s+RuntimeModule\b.*?\{(.*?)\};", htxt, re.S)
-              if m:
-                  body = m.group(1)
-                  for candidate in ("load_addr", "base_address", "load_base", "module_address"):
-                      if re.search(rf"\b{candidate}\b", body):
-                          field = candidate
-                          break
-              if field:
-                  break
-
-          linux_cc = Path("/tmp/Dobby/source/Backend/UserMode/PlatformUtil/Linux/ProcessRuntime.cc")
+          linux_cc = root / "source/Backend/UserMode/PlatformUtil/Linux/ProcessRuntime.cc"
           if linux_cc.exists():
               txt = linux_cc.read_text()
               txt = re.sub(
@@ -74,12 +62,29 @@ jobs:
                   r"\1.start()\2",
                   txt,
               )
-              if field:
-                  print(f"Patching RuntimeModule.load_address -> .{field}")
-                  txt = re.sub(r"\bload_address\b", field, txt)
-              else:
-                  print("WARNING: Could not find RuntimeModule load field; leaving load_address as-is")
               linux_cc.write_text(txt)
+
+          # Locate RuntimeModule definition across headers and sources
+          patched_struct = False
+          for pattern in ("*.h", "*.hpp", "*.cc", "*.cpp"):
+              for f in root.rglob(pattern):
+                  content = f.read_text(errors="ignore")
+                  m = re.search(r"((?:struct|class)\s+RuntimeModule\b[^{;]*\{.*?\n\};)", content, re.S)
+                  if m:
+                      print(f"Found RuntimeModule in {f}:\n{m.group(1)}")
+                      if "load_address" not in m.group(1):
+                          block = m.group(1)
+                          new_block = re.sub(
+                              r"\n\};$",
+                              "\n  void *load_address = nullptr;\n};",
+                              block,
+                          )
+                          if new_block != block:
+                              f.write_text(content.replace(block, new_block, 1))
+                              patched_struct = True
+                              print(f"Added load_address to RuntimeModule in {f}")
+          if not patched_struct:
+              print("No RuntimeModule struct patched (either already had load_address or wasn't matched).")
           EOF
           cmake -S /tmp/Dobby -B /tmp/Dobby/build-arm64 \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
