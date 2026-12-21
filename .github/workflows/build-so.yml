@@ -46,6 +46,48 @@ jobs:
               )
               txt = re.sub(r"@PAGEOFF\b|@PAGE\b", "", txt)
               asm.write_text(txt)
+
+          # Find RuntimeModule definition and check if load_address / addr / base exists
+          rm_headers = []
+          member_replacement = None
+          for hdr in Path("/tmp/Dobby").rglob("*.h"):
+              txt = hdr.read_text(errors="ignore")
+              if "struct RuntimeModule" in txt or "class RuntimeModule" in txt:
+                  rm_headers.append(hdr)
+                  if ".addr" in txt or " addr;" in txt or " addr " in txt:
+                      member_replacement = "addr"
+                  elif ".base" in txt or " base;" in txt or " base " in txt:
+                      member_replacement = "base"
+
+          print("RuntimeModule headers:", [str(p) for p in rm_headers])
+          print("Detected replacement member:", member_replacement)
+
+          for cc in Path("/tmp/Dobby").rglob("ProcessRuntime.cc"):
+              txt = cc.read_text()
+              if member_replacement:
+                  txt = txt.replace("module.load_address", f"module.{member_replacement}")
+              else:
+                  # Fallback: add a local helper macro if RuntimeModule uses a different layout
+                  helper = (
+                      "\n#ifndef DOBBY_LOAD_ADDR_COMPAT\n"
+                      "#define DOBBY_LOAD_ADDR_COMPAT\n"
+                      "template <typename T>\n"
+                      "static inline void*& dobby_module_load_addr(T& m) { return reinterpret_cast<void*&>(m.addr); }\n"
+                      "#endif\n"
+                  )
+                  for h in rm_headers:
+                      htxt = h.read_text(errors="ignore")
+                      m = re.search(r"(struct\s+RuntimeModule\s*\{[^}]*)\};", htxt, re.S)
+                      if m and "load_address" not in m.group(1):
+                          patched = htxt.replace(
+                              m.group(0),
+                              m.group(1) + "\n  void *load_address = nullptr;\n};",
+                              1,
+                          )
+                          h.write_text(patched)
+                          print("Patched RuntimeModule in", h)
+                          break
+              cc.write_text(txt)
           EOF
           cmake -S /tmp/Dobby -B /tmp/Dobby/build-arm64 \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
@@ -60,7 +102,8 @@ jobs:
           RC=$?
           if [ $RC -ne 0 ]; then
             grep -n "error:" /tmp/dobby_build.log | head -n 25 || true
-            tail -n 30 /tmp/dobby_build.log
+            echo "=== RuntimeModule definitions ==="
+            grep -rn -A 15 "RuntimeModule" /tmp/Dobby/source /tmp/Dobby/include | head -n 40 || true
             exit $RC
           fi
           set -e
