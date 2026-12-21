@@ -37,10 +37,22 @@ jobs:
 
           for asm in Path("/tmp/Dobby").rglob("closure_bridge_arm64.asm"):
               txt = asm.read_text()
-              txt = re.sub(r"^\s*\.subsections_via_symbols.*\n?", "", txt, flags=re.M)
-              txt = re.sub(r",\s*([A-Za-z0-9_]+)@PAGEOFF\b", r", :lo12:\1", txt)
-              txt = re.sub(r"@PAGE\b", "", txt)
+              txt = re.sub(r"^\s*\.(subsections_via_symbols|globl|p2align).*\n?", "", txt, flags=re.M)
+              # Normalize whitespace around commas in adrp/add pairs
+              txt = re.sub(
+                  r"adrp\s+(x\d+)\s*,\s*([A-Za-z0-9_]+)@PAGE\s*"
+                  r"add\s+\1\s*,\s*\1\s*,\s*\2@PAGEOFF",
+                  r"ldr \1, =\2",
+                  txt,
+                  flags=re.S,
+              )
+              txt = re.sub(r"([A-Za-z0-9_]+)@PAGEOFF", r"\1", txt)
+              txt = re.sub(r"([A-Za-z0-9_]+)@PAGE", r"\1", txt)
               asm.write_text(txt)
+              print("Patched:", asm)
+              for i, line in enumerate(asm.read_text().splitlines(), 1):
+                  if "@" in line or "PAGE" in line:
+                      print(f"  remaining {i}: {line}")
           EOF
 
           cmake -S /tmp/Dobby -B /tmp/Dobby/build-arm64 \
