@@ -24,25 +24,17 @@ jobs:
           set -e
           git clone --depth 1 https://github.com/jmpews/Dobby.git /tmp/Dobby
           python3 - <<'EOF'
-          import re
           from pathlib import Path
-
           for asm in Path("/tmp/Dobby").rglob("closure_bridge_arm64.asm"):
               txt = asm.read_text()
-              txt = re.sub(r"adrp\s+x17,\s*common_closure_bridge_handler@PAGE",
-                           "adrp x17, common_closure_bridge_handler", txt)
-              txt = re.sub(r"add\s+x17,\s*x17,\s*common_closure_bridge_handler@PAGEOFF",
-                           "add x17, x17, :lo12:common_closure_bridge_handler", txt)
-              txt = re.sub(r"@PAGEOFF", "", txt)
-              txt = re.sub(r"@PAGE", "", txt)
+              txt = txt.replace("adrp x17, common_closure_bridge_handler@PAGE", "adrp x17, common_closure_bridge_handler")
+              txt = txt.replace("add x17, x17, common_closure_bridge_handler@PAGEOFF", "add x17, x17, :lo12:common_closure_bridge_handler")
               asm.write_text(txt)
-
           for cc in Path("/tmp/Dobby").rglob("ProcessRuntime.cc"):
               txt = cc.read_text()
-              txt = re.sub(
-                  r"module\.load_address\s*=\s*\(void\s*\*\)\s*\(\(\w+\s*\)module\.load_address\s*\+\s*load_bias\)\s*;",
+              txt = txt.replace(
+                  "module.load_address = (void *)((addr_t)module.load_address + load_bias);",
                   "module.load_address = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(module.load_address) + static_cast<uintptr_t>(load_bias));",
-                  txt,
               )
               cc.write_text(txt)
           EOF
@@ -68,4 +60,3 @@ jobs:
         with:
           name: gdstandalone-arm64
           path: out/libs/arm64-v8a/libgdstandalone.so
-          
