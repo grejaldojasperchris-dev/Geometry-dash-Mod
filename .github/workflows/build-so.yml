@@ -49,14 +49,18 @@ jobs:
 
           linux_cc = Path("/tmp/Dobby/source/Backend/UserMode/PlatformUtil/Linux/ProcessRuntime.cc")
           if linux_cc.exists():
-              lines = linux_cc.read_text().splitlines()
-              fixed = []
-              for line in lines:
-                  if "module.load_address" in line:
-                      fixed.append(f"// patched: {line}")
-                  else:
-                      fixed.append(line)
-              linux_cc.write_text("\n".join(fixed) + "\n")
+              txt = linux_cc.read_text()
+              txt = re.sub(
+                  r"(?m)^[ \t]*#define[ \t]+LINE_MAX\b[^\n]*$",
+                  "#ifndef LINE_MAX\n#define LINE_MAX _POSIX2_LINE_MAX\n#endif",
+                  txt,
+              )
+              txt = re.sub(
+                  r"\b([a-zA-Z_]\w*)\.start\b(\s*(?:<|<=|>|>=|==|!=))",
+                  r"\1.start()\2",
+                  txt,
+              )
+              linux_cc.write_text(txt)
           EOF
           cmake -S /tmp/Dobby -B /tmp/Dobby/build-arm64 \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
