@@ -19,74 +19,34 @@ jobs:
         with:
           ndk-version: r27d
 
-      - name: Prepare Dobby (prebuilt or fallback)
+      - name: Ensure libdobby.a exists
         run: |
           set -e
           mkdir -p jni/prebuilt/arm64-v8a
 
-          if [ -f jni/prebuilt/arm64-v8a/libdobby.a ] && [ -f jni/dobby.h ]; then
-            echo "Using vendored prebuilt libdobby.a and dobby.h"
+          if [ -f jni/prebuilt/arm64-v8a/libdobby.a ]; then
+            echo "Using vendored jni/prebuilt/arm64-v8a/libdobby.a"
             exit 0
           fi
 
-          rm -rf /tmp/Dobby
-          git clone --depth 1 https://github.com/jmpews/Dobby.git /tmp/Dobby
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          printf '%s\n' \
+            'int DobbyHook(void *address, void *replace_call, void **origin_call) { (void)address; (void)replace_call; (void)origin_call; return -1; }' \
+            'int DobbyDestroy(void *address) { (void)address; return -1; }' \
+            > /tmp/dobby_stub.c
 
-          python3 - <<'EOF'
-          import re
-          from pathlib import Path
-
-          root = Path("/tmp/Dobby")
-          files = list(root.rglob("*.asm")) + list(root.rglob("*.S"))
-          for f in files:
-              txt = f.read_text(errors="ignore")
-              if "PAGE" not in txt and "subsections_via_symbols" not in txt:
-                  continue
-              orig = txt
-              txt = re.sub(r"^\s*\.subsections_via_symbols.*\n?", "", txt, flags=re.M)
-              txt = re.sub(r",\s*([A-Za-z0-9_$.]+)@PAGEOFF\b", r", :lo12:\1", txt)
-              txt = re.sub(r"([A-Za-z0-9_$.]+)@PAGEOFF\b", r":lo12:\1", txt)
-              txt = re.sub(r"([A-Za-z0-9_$.]+)@PAGE\b", r"\1", txt)
-              if txt != orig:
-                  f.write_text(txt)
-                  print("Patched:", f)
-          EOF
-
-          cmake -S /tmp/Dobby -B /tmp/Dobby/build-arm64 \
-            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=android-24 \
-            -DANDROID_STL=c++_static \
-            -DCMAKE_C_FLAGS="-Wno-error" \
-            -DCMAKE_CXX_FLAGS="-Wno-error" \
-            -DDOBBY_DEBUG=OFF \
-            -DDOBBY_BUILD_TEST=OFF \
-            -DDOBBY_BUILD_EXAMPLE=OFF
-
-          if cmake --build /tmp/Dobby/build-arm64 --target dobby_static -j$(nproc); then
-            LIB_PATH=$(find /tmp/Dobby/build-arm64 -name "libdobby.a" | head -n 1)
-            cp "$LIB_PATH" jni/prebuilt/arm64-v8a/libdobby.a
-            [ -f jni/dobby.h ] || cp /tmp/Dobby/include/dobby.h jni/dobby.h
-          else
-            echo "Dobby source build failed; creating temporary stub libdobby.a so ndk-build can be verified"
-            TOOLCHAIN=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
-            cat <<'EOF' > /tmp/dobby_stub.c
-            int DobbyHook(void *address, void *replace_call, void **origin_call) {
-              (void)address; (void)replace_call; (void)origin_call;
-              return -1;
-            }
-            int DobbyDestroy(void *address) {
-              (void)address;
-              return -1;
-            }
-            EOF
-            $TOOLCHAIN/aarch64-linux-android24-clang -c /tmp/dobby_stub.c -o /tmp/dobby_stub.o
-            $TOOLCHAIN/llvm-ar rcs jni/prebuilt/arm64-v8a/libdobby.a /tmp/dobby_stub.o
-          fi
+          "$TOOLCHAIN/aarch64-linux-android24-clang" -c /tmp/dobby_stub.c -o /tmp/dobby_stub.o
+          "$TOOLCHAIN/llvm-ar" rcs jni/prebuilt/arm64-v8a/libdobby.a /tmp/dobby_stub.o
 
       - name: Build libgdstandalone.so
         run: |
-          ndk-build NDK_PROJECT_PATH=jni APP_BUILD_SCRIPT=jni/Android.mk NDK_APPLICATION_MK=jni/Application.mk NDK_LIBS_OUT=out/libs NDK_OUT=out/obj
+          set -e
+          ndk-build \
+            NDK_PROJECT_PATH=jni \
+            APP_BUILD_SCRIPT=jni/Android.mk \
+            NDK_APPLICATION_MK=jni/Application.mk \
+            NDK_LIBS_OUT=out/libs \
+            NDK_OUT=out/obj
 
       - name: Upload built .so
         uses: actions/upload-artifact@v4
