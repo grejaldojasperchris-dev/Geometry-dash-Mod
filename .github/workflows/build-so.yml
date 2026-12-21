@@ -47,6 +47,20 @@ jobs:
               txt = re.sub(r"@PAGEOFF\b|@PAGE\b", "", txt)
               asm.write_text(txt)
 
+          # Detect the actual field name on RuntimeModule instead of hardcoding load_address
+          field = None
+          for hdr in Path("/tmp/Dobby").rglob("*.h"):
+              htxt = hdr.read_text(errors="ignore")
+              m = re.search(r"(?:struct|class)\s+RuntimeModule\b.*?\{(.*?)\};", htxt, re.S)
+              if m:
+                  body = m.group(1)
+                  for candidate in ("load_addr", "base_address", "load_base", "module_address"):
+                      if re.search(rf"\b{candidate}\b", body):
+                          field = candidate
+                          break
+              if field:
+                  break
+
           linux_cc = Path("/tmp/Dobby/source/Backend/UserMode/PlatformUtil/Linux/ProcessRuntime.cc")
           if linux_cc.exists():
               txt = linux_cc.read_text()
@@ -60,6 +74,11 @@ jobs:
                   r"\1.start()\2",
                   txt,
               )
+              if field:
+                  print(f"Patching RuntimeModule.load_address -> .{field}")
+                  txt = re.sub(r"\bload_address\b", field, txt)
+              else:
+                  print("WARNING: Could not find RuntimeModule load field; leaving load_address as-is")
               linux_cc.write_text(txt)
           EOF
           cmake -S /tmp/Dobby -B /tmp/Dobby/build-arm64 \
