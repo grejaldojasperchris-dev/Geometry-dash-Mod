@@ -28,20 +28,18 @@ jobs:
           from pathlib import Path
 
           for asm in Path("/tmp/Dobby").rglob("closure_bridge_arm64.asm"):
-              txt = asm.read_text()
-              txt = re.sub(
-                  r"adrp\s+x17\s*,\s*\n?\s*common_closure_bridge_handler@PAGE",
-                  "adrp x17, common_closure_bridge_handler",
-                  txt,
-              )
-              txt = re.sub(
-                  r"add\s+x17\s*,\s*x17\s*,\s*\n?\s*common_closure_bridge_handler@PAGEOFF",
-                  "add x17, x17, :lo12:common_closure_bridge_handler",
-                  txt,
-              )
-              txt = re.sub(r"common_closure_bridge_handler@PAGEOFF", ":lo12:common_closure_bridge_handler", txt)
-              txt = re.sub(r"common_closure_bridge_handler@PAGE", "common_closure_bridge_handler", txt)
-              asm.write_text(txt)
+              lines = asm.read_text().splitlines()
+              out = []
+              for line in lines:
+                  s = line.strip()
+                  if s.startswith(".subsections_via_symbols") or s.startswith("##"):
+                      continue
+                  line = re.sub(r"(\b\w+)@PAGEOFF\b", r":lo12:\1", line)
+                  line = re.sub(r"(\b\w+)@PAGE\b", r"\1", line)
+                  line = re.sub(r"(\b\w+)@GOTPAGEOFF\b", r":got_lo12:\1", line)
+                  line = re.sub(r"(\b\w+)@GOTPAGE\b", r":got:\1", line)
+                  out.append(line)
+              asm.write_text("\n".join(out) + "\n")
 
           for cc in Path("/tmp/Dobby").rglob("ProcessRuntime.cc"):
               txt = cc.read_text()
@@ -60,7 +58,11 @@ jobs:
             -DCMAKE_CXX_FLAGS="-Wno-error" \
             -DDOBBY_DEBUG=OFF \
             -DDOBBY_GENERATE_SHARED=OFF
-          cmake --build /tmp/Dobby/build-arm64 --target dobby_static -j$(nproc)
+          if ! cmake --build /tmp/Dobby/build-arm64 --target dobby_static -j$(nproc); then
+            echo "=== closure_bridge_arm64.asm snippet ==="
+            find /tmp/Dobby -name "closure_bridge_arm64.asm" -exec grep -n -C 3 "PAGE\|closure_bridge" {} + || true
+            exit 1
+          fi
           mkdir -p jni/prebuilt/arm64-v8a
           find /tmp/Dobby/build-arm64 -name "libdobby.a" -exec cp {} jni/prebuilt/arm64-v8a/libdobby.a \;
           cp /tmp/Dobby/include/dobby.h jni/dobby.h
