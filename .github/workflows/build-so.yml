@@ -17,85 +17,24 @@ jobs:
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r27d
+          ndk-version: r25c
 
       - name: Build Dobby for arm64-v8a
         run: |
           set -e
           rm -rf /tmp/Dobby
           git clone --depth 1 https://github.com/jmpews/Dobby.git /tmp/Dobby
-          python3 - <<'EOF'
-          import re
-          from pathlib import Path
-
-          root = Path("/tmp/Dobby")
-
-          # 1. Fix arm64 assembly directives for clang/gas
-          for asm in root.rglob("closure_bridge_arm64.asm"):
-              txt = asm.read_text()
-              txt = re.sub(r"\.subsections_via_symbols.*\n?", "", txt)
-              txt = re.sub(r"^\s*##.*$", "", txt, flags=re.M)
-              txt = re.sub(
-                  r"adrp\s+(\w+)\s*,\s*cdecl\(common_closure_bridge_handler\)\s*(?:[\r\n]+\s*)?@?PAGE\b"
-                  r"\s*[\r\n]+\s*"
-                  r"add\s+\1\s*,\s*\1\s*,\s*cdecl\(common_closure_bridge_handler\)\s*(?:[\r\n]+\s*)?@?PAGEOFF\b",
-                  r"adrp \1, common_closure_bridge_handler_addr\n    ldr \1, [\1, :lo12:common_closure_bridge_handler_addr]",
-                  txt,
-              )
-              txt = re.sub(
-                  r"ldr\s+(\w+)\s*,\s*common_closure_bridge_handler_addr",
-                  r"adrp \1, common_closure_bridge_handler_addr\n    ldr \1, [\1, :lo12:common_closure_bridge_handler_addr]",
-                  txt,
-              )
-              txt = re.sub(r"@PAGEOFF\b|@PAGE\b", "", txt)
-              asm.write_text(txt)
-
-          # 2. Fix ProcessRuntime.cc (LINE_MAX and all .start member calls)
-          linux_cc = root / "source/Backend/UserMode/PlatformUtil/Linux/ProcessRuntime.cc"
-          if linux_cc.exists():
-              txt = linux_cc.read_text()
-              txt = re.sub(
-                  r"(?m)^[ \t]*#define[ \t]+LINE_MAX\b[^\n]*$",
-                  "#ifndef LINE_MAX\n#define LINE_MAX _POSIX2_LINE_MAX\n#endif",
-                  txt,
-              )
-              # Call .start() whenever followed by whitespace, operator, or closing paren
-              txt = re.sub(r"\b([a-zA-Z_]\w*)\.start\b(\s*(?:<|<=|>|>=|==|!=|\)))", r"\1.start()\2", txt)
-              linux_cc.write_text(txt)
-
-          # 3. Only add load_address to RuntimeModule if its header actually defines it without load_address
-          for hdr in (root / "source").rglob("*.h"):
-              txt = hdr.read_text(errors="ignore")
-              if "struct RuntimeModule" in txt and "load_address" not in txt:
-                  new_txt = re.sub(
-                      r"(struct\s+RuntimeModule\s*\{.*?)(\n\};)",
-                      r"\1\n  void *load_address = nullptr;\2",
-                      txt,
-                      count=1,
-                      flags=re.S,
-                  )
-                  if new_txt != txt:
-                      hdr.write_text(new_txt)
-                      print(f"Patched RuntimeModule in {hdr}")
-                      break
-          EOF
           cmake -S /tmp/Dobby -B /tmp/Dobby/build-arm64 \
             -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-24 \
+            -DANDROID_STL=c++_static \
             -DCMAKE_C_FLAGS="-Wno-error" \
             -DCMAKE_CXX_FLAGS="-Wno-error" \
             -DDOBBY_DEBUG=OFF \
-            -DDOBBY_GENERATE_SHARED=OFF
-          set +e
-          cmake --build /tmp/Dobby/build-arm64 --target dobby_static -j$(nproc) > /tmp/dobby_build.log 2>&1
-          RC=$?
-          if [ $RC -ne 0 ]; then
-            grep -n "error:" /tmp/dobby_build.log | head -n 20 || true
-            tail -n 25 /tmp/dobby_build.log
-            exit $RC
-          fi
-          set -e
+            -DDOBBY_BUILD_TEST=OFF \
+            -DDOBBY_BUILD_EXAMPLE=OFF
+          cmake --build /tmp/Dobby/build-arm64 --target dobby_static -j$(nproc)
           mkdir -p jni/prebuilt/arm64-v8a
           find /tmp/Dobby/build-arm64 -name "libdobby.a" -exec cp {} jni/prebuilt/arm64-v8a/libdobby.a \;
           cp /tmp/Dobby/include/dobby.h jni/dobby.h
