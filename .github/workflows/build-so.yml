@@ -28,18 +28,24 @@ jobs:
           from pathlib import Path
 
           for asm in Path("/tmp/Dobby").rglob("closure_bridge_arm64.asm"):
-              lines = asm.read_text().splitlines()
-              out = []
-              for line in lines:
-                  s = line.strip()
-                  if s.startswith(".subsections_via_symbols") or s.startswith("##"):
-                      continue
-                  line = re.sub(r"(\b\w+)@PAGEOFF\b", r":lo12:\1", line)
-                  line = re.sub(r"(\b\w+)@PAGE\b", r"\1", line)
-                  line = re.sub(r"(\b\w+)@GOTPAGEOFF\b", r":got_lo12:\1", line)
-                  line = re.sub(r"(\b\w+)@GOTPAGE\b", r":got:\1", line)
-                  out.append(line)
-              asm.write_text("\n".join(out) + "\n")
+              txt = asm.read_text()
+              txt = re.sub(r"\.subsections_via_symbols.*\n?", "", txt)
+              txt = re.sub(r"^\s*##.*$", "", txt, flags=re.M)
+              txt = re.sub(
+                  r"adrp\s+(\w+)\s*,\s*([^\r\n]+?)\s*[\r\n]+\s*@PAGE\b",
+                  r"adrp \1, \2",
+                  txt,
+              )
+              txt = re.sub(
+                  r"add\s+(\w+)\s*,\s*\1\s*,\s*([^\r\n]+?)\s*[\r\n]+\s*@PAGEOFF\b",
+                  r"add \1, \1, :lo12:\2",
+                  txt,
+              )
+              txt = re.sub(r"\)\s*@PAGEOFF\b", r")", txt)
+              txt = re.sub(r"\)\s*@PAGE\b", r")", txt)
+              txt = re.sub(r"@PAGEOFF\b", "", txt)
+              txt = re.sub(r"@PAGE\b", "", txt)
+              asm.write_text(txt)
 
           for cc in Path("/tmp/Dobby").rglob("ProcessRuntime.cc"):
               txt = cc.read_text()
