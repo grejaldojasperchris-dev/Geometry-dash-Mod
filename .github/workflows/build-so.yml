@@ -14,14 +14,19 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build
+
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r27d
 
-      - name: Ensure libdobby.a exists
+      - name: Build real ARM64 libdobby.a
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p jni/prebuilt/arm64-v8a
 
           if [ -f jni/prebuilt/arm64-v8a/libdobby.a ]; then
@@ -29,24 +34,56 @@ jobs:
             exit 0
           fi
 
-          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          printf '%s\n' \
-            'int DobbyHook(void *address, void *replace_call, void **origin_call) { (void)address; (void)replace_call; (void)origin_call; return -1; }' \
-            'int DobbyDestroy(void *address) { (void)address; return -1; }' \
-            > /tmp/dobby_stub.c
+          rm -rf /tmp/dobby_src /tmp/dobby_build
+          git clone --depth 1 https://github.com/jmpews/Dobby.git /tmp/dobby_src
 
-          "$TOOLCHAIN/aarch64-linux-android24-clang" -c /tmp/dobby_stub.c -o /tmp/dobby_stub.o
-          "$TOOLCHAIN/llvm-ar" rcs jni/prebuilt/arm64-v8a/libdobby.a /tmp/dobby_stub.o
+          cmake -S /tmp/dobby_src -B /tmp/dobby_build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DANDROID_STL=c++_static \
+            -DDOBBY_DEBUG=OFF \
+            -DBUILD_SHARED_LIBS=OFF
+
+          cmake --build /tmp/dobby_build --parallel
+
+          DOBBY_LIB=$(find /tmp/dobby_build -name "libdobby.a" | head -n 1)
+          if [ -z "$DOBBY_LIB" ] || [ ! -f "$DOBBY_LIB" ]; then
+            echo "ERROR: Failed to build real libdobby.a"
+            exit 1
+          fi
+
+          cp "$DOBBY_LIB" jni/prebuilt/arm64-v8a/libdobby.a
+          ls -lh jni/prebuilt/arm64-v8a/libdobby.a
 
       - name: Build libgdstandalone.so
         run: |
-          set -e
+          set -euo pipefail
           ndk-build \
             NDK_PROJECT_PATH=jni \
             APP_BUILD_SCRIPT=jni/Android.mk \
             NDK_APPLICATION_MK=jni/Application.mk \
             NDK_LIBS_OUT=out/libs \
             NDK_OUT=out/obj
+
+      - name: Verify artifact size and ELF
+        run: |
+          set -euo pipefail
+          SO_PATH="out/libs/arm64-v8a/libgdstandalone.so"
+          if [ ! -f "$SO_PATH" ]; then
+            echo "ERROR: Missing $SO_PATH"
+            exit 1
+          fi
+
+          ls -lh "$SO_PATH"
+          file "$SO_PATH" || true
+
+          SIZE=$(stat -c%s "$SO_PATH")
+          echo "SIZE_BYTES=$SIZE"
+          if [ "$SIZE" -lt 102400 ]; then
+            echo "ERROR: $SO_PATH is too small ($SIZE bytes) — likely stub or broken build"
+            exit 1
+          fi
 
       - name: Upload built .so
         uses: actions/upload-artifact@v4
