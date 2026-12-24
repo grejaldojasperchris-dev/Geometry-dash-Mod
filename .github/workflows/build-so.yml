@@ -36,10 +36,18 @@ jobs:
 
           rm -rf /tmp/dobby_src /tmp/dobby_build
           git clone https://github.com/jmpews/Dobby.git /tmp/dobby_src
-          cd /tmp/dobby_src
-          # Step back past recent RuntimeModule/ProcessRuntime breakages on main
-          git checkout "$(git rev-list -n 1 --before='2025-01-01' HEAD || git checkout HEAD~20)"
-          cd -
+
+          echo "=== Recent tags ==="
+          git -C /tmp/dobby_src tag --sort=-creatordate | head -n 10 || true
+
+          echo "=== RuntimeModule definitions ==="
+          grep -rn "struct RuntimeModule" /tmp/dobby_src/source/ || true
+
+          TARGET_REF=$(git -C /tmp/dobby_src rev-list -n 1 --before='2024-06-01' HEAD || true)
+          if [ -n "$TARGET_REF" ]; then
+            git -C /tmp/dobby_src checkout --detach "$TARGET_REF"
+          fi
+          git -C /tmp/dobby_src rev-parse HEAD
 
           cmake -S /tmp/dobby_src -B /tmp/dobby_build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
