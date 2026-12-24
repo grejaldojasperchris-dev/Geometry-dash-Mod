@@ -3,10 +3,10 @@
 #include <unistd.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <cstdint>
 #include <string>
 #include "dobby.h"
 
@@ -15,14 +15,14 @@
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
 // Replace 0x0 with exact Geometry Dash 2.2081 arm64-v8a offsets from libcocos2dcpp.so
-constexpr uintptr_t OFFSET_PlayLayer_destroyPlayer      = 0x0;
-constexpr uintptr_t OFFSET_PlayLayer_levelComplete      = 0x0;
-constexpr uintptr_t OFFSET_PauseLayer_customSetup       = 0x0;
-constexpr uintptr_t OFFSET_EditorPauseLayer_init        = 0x0;
-constexpr uintptr_t OFFSET_EditLevelLayer_init          = 0x0;
-constexpr uintptr_t OFFSET_GJGarageLayer_init           = 0x0;
-constexpr uintptr_t OFFSET_GameManager_isIconUnlocked   = 0x0;
-constexpr uintptr_t OFFSET_GameManager_isColorUnlocked  = 0x0;
+constexpr uintptr_t OFFSET_PlayLayer_destroyPlayer     = 0x0;
+constexpr uintptr_t OFFSET_PlayLayer_levelComplete     = 0x0;
+constexpr uintptr_t OFFSET_PauseLayer_customSetup      = 0x0;
+constexpr uintptr_t OFFSET_EditorPauseLayer_init       = 0x0;
+constexpr uintptr_t OFFSET_EditLevelLayer_init         = 0x0;
+constexpr uintptr_t OFFSET_GJGarageLayer_init          = 0x0;
+constexpr uintptr_t OFFSET_GameManager_isIconUnlocked  = 0x0;
+constexpr uintptr_t OFFSET_GameManager_isColorUnlocked = 0x0;
 
 namespace {
 
@@ -51,30 +51,61 @@ struct ButtonPositions {
     bool hasGarage = false;
 };
 
+struct ConfigBlob {
+    uint32_t magic = 0x47445331; // "GDS1"
+    ToggleState toggles{};
+    ButtonPositions positions{};
+};
+
 ToggleState g_toggles{};
 ButtonPositions g_positions{};
 void* g_activePlayLayer = nullptr;
+std::string g_configPath;
 
-constexpr const char* CONFIG_PATH = "/data/local/tmp/gd_standalone_mod.cfg";
+std::string detectConfigPath() {
+    const char* candidates[] = {
+        "/sdcard/Android/data/com.RobTopx.GeometryJump/files/gd_standalone_mod.cfg",
+        "/data/local/tmp/gd_standalone_mod.cfg"
+    };
+
+    for (const char* path : candidates) {
+        FILE* fp = std::fopen(path, "ab");
+        if (fp) {
+            std::fclose(fp);
+            return path;
+        }
+    }
+    return "/data/local/tmp/gd_standalone_mod.cfg";
+}
 
 void saveConfig() {
-    FILE* fp = std::fopen(CONFIG_PATH, "wb");
-    if (!fp) return;
-    std::fwrite(&g_toggles, sizeof(ToggleState), 1, fp);
-    std::fwrite(&g_positions, sizeof(ButtonPositions), 1, fp);
+    if (g_configPath.empty()) {
+        g_configPath = detectConfigPath();
+    }
+    FILE* fp = std::fopen(g_configPath.c_str(), "wb");
+    if (!fp) {
+        LOGW("Failed to open config for write: %s", g_configPath.c_str());
+        return;
+    }
+    ConfigBlob blob{};
+    blob.toggles = g_toggles;
+    blob.positions = g_positions;
+    std::fwrite(&blob, sizeof(ConfigBlob), 1, fp);
     std::fclose(fp);
 }
 
 void loadConfig() {
-    FILE* fp = std::fopen(CONFIG_PATH, "rb");
-    if (!fp) return;
-    ToggleState t{};
-    ButtonPositions p{};
-    if (std::fread(&t, sizeof(ToggleState), 1, fp) == 1) {
-        g_toggles = t;
+    if (g_configPath.empty()) {
+        g_configPath = detectConfigPath();
     }
-    if (std::fread(&p, sizeof(ButtonPositions), 1, fp) == 1) {
-        g_positions = p;
+    FILE* fp = std::fopen(g_configPath.c_str(), "rb");
+    if (!fp) return;
+
+    ConfigBlob blob{};
+    if (std::fread(&blob, sizeof(ConfigBlob), 1, fp) == 1 && blob.magic == 0x47445331) {
+        g_toggles = blob.toggles;
+        g_positions = blob.positions;
+        LOGI("Loaded config from %s", g_configPath.c_str());
     }
     std::fclose(fp);
 }
@@ -126,25 +157,18 @@ void hook_PauseLayer_customSetup(void* self) {
     if (orig_PauseLayer_customSetup) {
         orig_PauseLayer_customSetup(self);
     }
-    // Attach standalone Cocos2d pause buttons/panel here once cocos2d symbol offsets are bound
 }
 
 bool hook_EditorPauseLayer_init(void* self, void* editor) {
-    bool ok = orig_EditorPauseLayer_init ? orig_EditorPauseLayer_init(self, editor) : true;
-    // Keep editor pause buttons enabled and level editable
-    return ok;
+    return orig_EditorPauseLayer_init ? orig_EditorPauseLayer_init(self, editor) : true;
 }
 
 bool hook_EditLevelLayer_init(void* self, void* level) {
-    bool ok = orig_EditLevelLayer_init ? orig_EditLevelLayer_init(self, level) : true;
-    // Apply no-verify flag if enabled
-    return ok;
+    return orig_EditLevelLayer_init ? orig_EditLevelLayer_init(self, level) : true;
 }
 
 bool hook_GJGarageLayer_init(void* self) {
-    bool ok = orig_GJGarageLayer_init ? orig_GJGarageLayer_init(self) : true;
-    // Attach garage icon toggle button here once cocos2d symbol offsets are bound
-    return ok;
+    return orig_GJGarageLayer_init ? orig_GJGarageLayer_init(self) : true;
 }
 
 bool hook_isIconUnlocked(void* self, int id, int iconType) {
@@ -177,16 +201,22 @@ uintptr_t getLibCocosBase() {
     return base;
 }
 
-void installHook(uintptr_t base, uintptr_t offset, const char* name, void* hookFn, void** origFn) {
+template <typename FnPtr>
+void installHook(uintptr_t base, uintptr_t offset, const char* name, FnPtr hookFn, FnPtr* origFn) {
     if (offset == 0) {
         LOGW("Skipping %s (offset is 0x0)", name);
         return;
     }
-    void* target = reinterpret_cast<void*>(base + offset);
-    if (DobbyHook(target, hookFn, origFn) == 0) {
+
+    auto* target = reinterpret_cast<dobby_dummy_func_t>(base + offset);
+    auto* replace = reinterpret_cast<dobby_dummy_func_t>(hookFn);
+    auto* origin = reinterpret_cast<dobby_dummy_func_t*>(origFn);
+
+    int status = DobbyHook(target, replace, origin);
+    if (status == 0) {
         LOGI("Hooked %s at +0x%lx", name, static_cast<unsigned long>(offset));
     } else {
-        LOGW("Failed to hook %s at +0x%lx", name, static_cast<unsigned long>(offset));
+        LOGW("Failed to hook %s at +0x%lx (status=%d)", name, static_cast<unsigned long>(offset), status);
     }
 }
 
@@ -198,37 +228,14 @@ void* modThread(void*) {
         usleep(100000);
     }
 
-    installHook(base, OFFSET_PlayLayer_destroyPlayer, "PlayLayer::destroyPlayer",
-                reinterpret_cast<void*>(hook_destroyPlayer),
-                reinterpret_cast<void**>(&orig_destroyPlayer));
-
-    installHook(base, OFFSET_PlayLayer_levelComplete, "PlayLayer::levelComplete",
-                reinterpret_cast<void*>(hook_levelComplete),
-                reinterpret_cast<void**>(&orig_levelComplete));
-
-    installHook(base, OFFSET_PauseLayer_customSetup, "PauseLayer::customSetup",
-                reinterpret_cast<void*>(hook_PauseLayer_customSetup),
-                reinterpret_cast<void**>(&orig_PauseLayer_customSetup));
-
-    installHook(base, OFFSET_EditorPauseLayer_init, "EditorPauseLayer::init",
-                reinterpret_cast<void*>(hook_EditorPauseLayer_init),
-                reinterpret_cast<void**>(&orig_EditorPauseLayer_init));
-
-    installHook(base, OFFSET_EditLevelLayer_init, "EditLevelLayer::init",
-                reinterpret_cast<void*>(hook_EditLevelLayer_init),
-                reinterpret_cast<void**>(&orig_EditLevelLayer_init));
-
-    installHook(base, OFFSET_GJGarageLayer_init, "GJGarageLayer::init",
-                reinterpret_cast<void*>(hook_GJGarageLayer_init),
-                reinterpret_cast<void**>(&orig_GJGarageLayer_init));
-
-    installHook(base, OFFSET_GameManager_isIconUnlocked, "GameManager::isIconUnlocked",
-                reinterpret_cast<void*>(hook_isIconUnlocked),
-                reinterpret_cast<void**>(&orig_isIconUnlocked));
-
-    installHook(base, OFFSET_GameManager_isColorUnlocked, "GameManager::isColorUnlocked",
-                reinterpret_cast<void*>(hook_isColorUnlocked),
-                reinterpret_cast<void**>(&orig_isColorUnlocked));
+    installHook(base, OFFSET_PlayLayer_destroyPlayer,     "PlayLayer::destroyPlayer",     hook_destroyPlayer,     &orig_destroyPlayer);
+    installHook(base, OFFSET_PlayLayer_levelComplete,     "PlayLayer::levelComplete",     hook_levelComplete,     &orig_levelComplete);
+    installHook(base, OFFSET_PauseLayer_customSetup,      "PauseLayer::customSetup",      hook_PauseLayer_customSetup,  &orig_PauseLayer_customSetup);
+    installHook(base, OFFSET_EditorPauseLayer_init,       "EditorPauseLayer::init",       hook_EditorPauseLayer_init,   &orig_EditorPauseLayer_init);
+    installHook(base, OFFSET_EditLevelLayer_init,         "EditLevelLayer::init",         hook_EditLevelLayer_init,     &orig_EditLevelLayer_init);
+    installHook(base, OFFSET_GJGarageLayer_init,          "GJGarageLayer::init",          hook_GJGarageLayer_init,      &orig_GJGarageLayer_init);
+    installHook(base, OFFSET_GameManager_isIconUnlocked,  "GameManager::isIconUnlocked",  hook_isIconUnlocked,      &orig_isIconUnlocked);
+    installHook(base, OFFSET_GameManager_isColorUnlocked, "GameManager::isColorUnlocked", hook_isColorUnlocked,     &orig_isColorUnlocked);
 
     LOGI("Standalone GD 2.2081 arm64 Dobby mod initialized at base 0x%lx", static_cast<unsigned long>(base));
     return nullptr;
