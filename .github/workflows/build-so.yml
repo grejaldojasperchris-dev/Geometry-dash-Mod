@@ -42,7 +42,31 @@ jobs:
         run: |
           set -euo pipefail
           export NDK_PROJECT_PATH="$PWD"
-          /tmp/android-ndk/ndk-build \
+
+          NDK_BIN=""
+          if command -v ndk-build >/dev/null 2>&1; then
+            NDK_BIN="$(command -v ndk-build)"
+          else
+            for candidate in \
+              "${ANDROID_NDK_HOME:-}/ndk-build" \
+              "${ANDROID_NDK_ROOT:-}/ndk-build" \
+              "${ANDROID_NDK_LATEST_HOME:-}/ndk-build" \
+              "/tmp/android-ndk/ndk-build"; do
+              if [ -x "$candidate" ]; then
+                NDK_BIN="$candidate"
+                break
+              fi
+            done
+          fi
+
+          if [ -z "$NDK_BIN" ]; then
+            NDK_BIN="$(find / -name ndk-build -type f 2>/dev/null | head -n 1 || true)"
+          fi
+
+          echo "Using NDK_BIN=$NDK_BIN"
+          test -n "$NDK_BIN"
+
+          "$NDK_BIN" \
             APP_BUILD_SCRIPT="$PWD/jni/Android.mk" \
             NDK_APPLICATION_MK="$PWD/jni/Application.mk" \
             APP_ABI=arm64-v8a \
