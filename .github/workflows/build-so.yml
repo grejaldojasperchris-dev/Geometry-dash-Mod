@@ -14,14 +14,50 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Stage prebuilt Dobby
+      - name: Install Android NDK r27d
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27d
+          local-path: /tmp/android-ndk
+
+      - name: Stage prebuilt Dobby (arm64-v8a)
         run: |
-          mkdir -p jni/prebuilt/arm64-v8a
-          curl -fsSL "https://raw.githubusercontent.com/shadow3aaa/dobby-api/main/prebuilt/android/arm64-v8a/libdobby.a" -o jni/prebuilt/arm64-v8a/libdobby.a
+          set -euo pipefail
+          mkdir -p jni/prebuilt/arm64-v8a /tmp/dobby_crate
+
+          if [ ! -s jni/prebuilt/arm64-v8a/libdobby.a ]; then
+            curl -fsSL "https://static.crates.io/crates/dobby-api/dobby-api-1.0.1.crate" -o /tmp/dobby_crate/dobby-api.crate
+            tar -xzf /tmp/dobby_crate/dobby-api.crate -C /tmp/dobby_crate
+            FOUND_LIB="$(find /tmp/dobby_crate -path '*arm64-v8a/libdobby.a' | head -n 1 || true)"
+            test -n "$FOUND_LIB"
+            cp "$FOUND_LIB" jni/prebuilt/arm64-v8a/libdobby.a
+          fi
+
           ls -lh jni/prebuilt/arm64-v8a/libdobby.a
+          SIZE_BYTES=$(stat -c%s jni/prebuilt/arm64-v8a/libdobby.a)
+          echo "SIZE_BYTES=$SIZE_BYTES"
+          test "$SIZE_BYTES" -gt 102400
 
       - name: Build with ndk-build
         run: |
-          # keep your existing NDK r27d + ndk-build command here
-          echo "Checking staged libdobby.a..."
-          test -s jni/prebuilt/arm64-v8a/libdobby.a
+          set -euo pipefail
+          export NDK_PROJECT_PATH="$PWD"
+          /tmp/android-ndk/ndk-build \
+            APP_BUILD_SCRIPT="$PWD/jni/Android.mk" \
+            NDK_APPLICATION_MK="$PWD/jni/Application.mk" \
+            APP_ABI=arm64-v8a \
+            -j"$(nproc)"
+          ls -lh libs/arm64-v8a/
+
+      - name: Package artifact
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp libs/arm64-v8a/*.so dist/
+          zip -j gdstandalone-arm64.zip dist/*.so
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdstandalone-arm64
+          path: gdstandalone-arm64.zip
